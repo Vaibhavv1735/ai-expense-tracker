@@ -25,17 +25,10 @@ class ExpenseLLMHandler:
     
     def _initialize_client(self):
         try:
-            if "gemini" in self.provider:
-                import google.generativeai as genai
-                genai.configure(api_key=self.api_key)
-                return genai.GenerativeModel('gemini-pro')
-            elif "openai" in self.provider or "gpt" in self.provider:
+            if "openai" in self.provider.lower() or "gpt" in self.provider.lower():
                 import openai
                 return openai.OpenAI(api_key=self.api_key)
-            elif "claude" in self.provider or "anthropic" in self.provider:
-                from anthropic import Anthropic
-                return Anthropic(api_key=self.api_key)
-            return None
+            return None  # Groq uses raw requests, no client needed
         except Exception as e:
             raise Exception(f"Failed to initialize {self.provider}: {str(e)}")
     
@@ -97,13 +90,9 @@ CATEGORIES:
     def get_response(self, df, question):
         context = self.prepare_context(df, question)
         prompt = self.build_prompt(context, question)
-        
+    
         try:
-            if "gemini" in self.provider:
-                response = self.client.generate_content(prompt)
-                return response.text.strip()
-            
-            elif "groq" in self.provider:
+            if "groq" in self.provider.lower():
                 import requests
                 response = requests.post(
                     "https://api.groq.com/openai/v1/chat/completions",
@@ -112,30 +101,22 @@ CATEGORIES:
                         "Content-Type": "application/json"
                     },
                     json={
-                        "model": "llama-3.1-70b-versatile",
+                        "model": "llama-3.3-70b-versatile",
                         "messages": [{"role": "user", "content": prompt}],
                         "max_tokens": 500
                     },
                     timeout=30
                 )
                 return response.json()['choices'][0]['message']['content'].strip()
-            
-            elif "openai" in self.provider:
+        
+            elif "openai" in self.provider.lower() or "gpt" in self.provider.lower():
                 response = self.client.chat.completions.create(
-                    model="gpt-3.5-turbo",
+                    model="gpt-4o-mini",
                     messages=[{"role": "user", "content": prompt}],
                     max_tokens=500
                 )
                 return response.choices[0].message.content.strip()
-            
-            elif "claude" in self.provider:
-                message = self.client.messages.create(
-                    model="claude-3-5-sonnet-20241022",
-                    max_tokens=500,
-                    messages=[{"role": "user", "content": prompt}]
-                )
-                return message.content[0].text.strip()
-        
+    
         except Exception as e:
             raise Exception(f"LLM Error: {str(e)}")
 
@@ -198,9 +179,10 @@ def delete_expense(id):
 # Parsing
 def parse_expense_input(text):
     patterns = [
-        r'spent?\s+(\d+(?:\.\d+)?)\s+(?:on|for|rupees?)?\s*(.+)',
-        r'(\d+(?:\.\d+)?)\s+(?:for|on|rupees?)?\s*(.+)',
-        r'paid\s+(\d+(?:\.\d+)?)\s+(?:for|on)?\s*(.+)',
+    r'spend?\s+(\d+(?:\.\d+)?)\s+(?:on|for|rupees?)?\s*(.+)',
+    r'spent?\s+(\d+(?:\.\d+)?)\s+(?:on|for|rupees?)?\s*(.+)',
+    r'(\d+(?:\.\d+)?)\s+(?:for|on|rupees?)?\s*(.+)',
+    r'paid?\s+(\d+(?:\.\d+)?)\s+(?:for|on)?\s*(.+)',
     ]
     text = text.lower().strip()
     for pattern in patterns:
@@ -210,7 +192,7 @@ def parse_expense_input(text):
     return None, None
 
 def is_expense_entry(text):
-    keywords = ['spent', 'paid', 'bought', 'purchased']
+    keywords = ['spent', 'spend', 'paid', 'pay', 'bought', 'purchased']
     text_lower = text.lower()
     has_amount = bool(re.search(r'\d+', text_lower))
     has_keyword = any(w in text_lower for w in keywords)
@@ -269,15 +251,13 @@ st.sidebar.title("💰 AI Expense Tracker")
 with st.sidebar.expander("⚙️ AI Settings"):
     provider = st.radio("Provider:", [
         "Smart Bot (No API)",
-        "Google Gemini (FREE)",
         "Groq (FREE)",
-        "Claude (Anthropic)",
         "GPT (OpenAI)"
     ])
     
     if provider != "Smart Bot (No API)":
         if "FREE" in provider:
-            st.success("✅ Free!")
+            st.success("✅ Free! Get key at console.groq.com")
         api_key = st.text_input("API Key:", type="password")
         if api_key:
             st.session_state.llm_enabled = True
